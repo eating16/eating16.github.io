@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="900" viewBox="0 0 1200 900">
+<title>小黑猫和五级流水线</title>
+<defs>
+<pattern id="grid" width="42" height="42" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="3.5" fill="#d993a3" opacity=".5"/></pattern>
+<path id="spark" d="M0-51 Q6-6 42 0 Q5 4 0 51 Q-5 4-42 0 Q-6-6 0-51" fill="#fffdfa" stroke="#ac5270" stroke-width="4"/>
+<linearGradient id="rose" x2="0" y2="1"><stop stop-color="#ffd3e0"/><stop offset="1" stop-color="#fff0e6"/></linearGradient>
+</defs>
+<rect width="1200" height="900" fill="url(#rose)"/><rect width="1200" height="900" fill="url(#grid)"/>
+<rect x="62" y="62" width="1076" height="776" rx="70" stroke="white" stroke-width="6" stroke-dasharray="13 13" fill="none"/>
+<circle cx="600" cy="449" r="333" fill="#fffbeb" opacity=".94"/>
+<g transform="rotate(-5 600 460)">
+<g stroke="#54364c" stroke-linecap="round" stroke-linejoin="round">
+<path d="M724 545 Q863 558 868 394 C875 262 1012 306 959 373" fill="none" stroke="#38293f" stroke-width="49"/>
+<path d="M430 544 Q347 481 397 360 L410 212 Q415 182 447 202 L544 270 Q616 255 682 270 L781 203 Q808 184 809 217 L819 358 Q870 489 777 556Z" stroke-width="9" fill="#38293f"/>
+<path d="M444 252 L500 288 L440 319 M773 248 L716 287 L777 316" stroke="none" fill="#f697ac"/>
+<g stroke="none" fill="#ffe7a8"><ellipse cx="518" cy="402" rx="16" ry="32"/><ellipse cx="690" cy="402" rx="16" ry="32"/></g>
+<path d="M591 430 Q602 422 615 430 L603 442Z" fill="#ffafbd" stroke="none"/>
+<path d="M603 441 Q594 461 579 449 M603 441 Q615 461 628 449" fill="none" stroke="#fff4de" stroke-width="6"/>
+<path d="M408 419 l-98 -24 M410 444 l-100 9 M799 419 l95 -29 M797 444 l95 12" fill="none" stroke="#38293f" stroke-width="7"/>
+<g fill="#f697ac" stroke="none"><ellipse cx="469" cy="452" rx="28" ry="11"/><ellipse cx="741" cy="452" rx="28" ry="11"/></g>
+<g transform="translate(722 290) rotate(15)" fill="#b2d7f3" stroke-width="6"><path d="M0 0 Q-94-75-62 22 Q-57 45 0 0 Q82 56 69-26 Q63-55 0 0Z"/><circle r="19" fill="#ffc4cc"/></g>
+<g stroke-width="7" font-family="Georgia,serif" font-size="85" font-weight="bold" text-anchor="middle">
+<g transform="translate(222 519)"><rect x="1" y="13" width="140" height="140" rx="30" fill="#c47d94"/><rect width="140" height="140" rx="30" fill="#ffd1dc"/><text x="70" y="99" stroke="none" fill="#432f48">F</text></g><g transform="translate(375 519)"><rect x="1" y="13" width="140" height="140" rx="30" fill="#c47d94"/><rect width="140" height="140" rx="30" fill="#c7e3ff"/><text x="70" y="99" stroke="none" fill="#432f48">D</text></g><g transform="translate(528 519)"><rect x="1" y="13" width="140" height="140" rx="30" fill="#c47d94"/><rect width="140" height="140" rx="30" fill="#ffe1a6"/><text x="70" y="99" stroke="none" fill="#432f48">E</text></g><g transform="translate(681 519)"><rect x="1" y="13" width="140" height="140" rx="30" fill="#c47d94"/><rect width="140" height="140" rx="30" fill="#c7ebde"/><text x="70" y="99" stroke="none" fill="#432f48">M</text></g><g transform="translate(834 519)"><rect x="1" y="13" width="140" height="140" rx="30" fill="#c47d94"/><rect width="140" height="140" rx="30" fill="#e9d2ff"/><text x="70" y="99" stroke="none" fill="#432f48">W</text></g>
+</g>
+<g fill="#38293f" stroke-width="6"><rect x="430" y="489" width="99" height="75" rx="37"/><rect x="673" y="489" width="99" height="75" rx="37"/></g>
+</g></g>
+<use xlink:href="#spark" x="265" y="287"/><use xlink:href="#spark" x="950" y="202"/><use xlink:href="#spark" x="866" y="729"/><use xlink:href="#spark" x="239" y="740"/>
+<path d="M314 725 H657 Q701 725 701 770 H808 M895 697 H986 V622 H1074 M137 511 H183 V392 H243" stroke="#b95c7e" stroke-width="6" fill="none" stroke-linecap="round"/>
+<g fill="#fff7e9" stroke="#b95c7e" stroke-width="6"><circle cx="314" cy="725" r="11"/><circle cx="808" cy="770" r="11"/><circle cx="895" cy="697" r="11"/><circle cx="1074" cy="622" r="11"/><circle cx="137" cy="511" r="11"/><circle cx="243" cy="392" r="11"/></g>
+</svg>
