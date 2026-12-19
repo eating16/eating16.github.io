@@ -17,9 +17,9 @@ P4 里，给寄存器堆的写地址接个 `rt`，给写入数据接个 DM 的�
 
 <!-- more -->
 
-[在线阅读我的 P5 设计文档](/co-p5-design/) · [下载原文和两张手绘图](/downloads/co-p5-design.zip) · [基础测试包](/downloads/co-p5-tests.zip)
+[在线阅读我的 P5 设计文档](/co-p5-design/) · [下载原文和两张手绘图](/downloads/co-p5-design.zip)
 
-[五级流水线](#1-五级流水线) · [转发与暂停](#2-转发与暂停) · [分支与跳转](#3-分支与跳转) · [加指令例题](#4-加指令例题) · [CMP.v 加指令笔记](#5-cmpv-加指令笔记) · [测试与对拍](#6-测试与对拍)
+[五级流水线](#1-五级流水线) · [转发与暂停](#2-转发与暂停) · [分支与跳转](#3-分支与跳转) · [加指令例题](#4-加指令例题) · [CMP.v 加指令笔记](#5-cmpv-加指令笔记)
 
 ## 1. 五级流水线
 
@@ -218,7 +218,7 @@ assign NPC_IMM16 = F_PC + sign_ext_left2;
 
 ### 3.2 链接地址与返回
 
-`jal` 存的则是它自己的 `PC+8`。测试里特意让延迟槽马上读 `$31`，跳过去第一条又是 `jr $31`。只测最后能不能回来，很容易漏掉第一次读错的情况。
+`jal` 存的则是它自己的 `PC+8`。这里特意让延迟槽马上读 `$31`，跳过去第一条又是 `jr $31`。只测最后能不能回来，很容易漏掉第一次读错的情况。
 
 ~~~mips
     jal jump_func
@@ -226,14 +226,16 @@ assign NPC_IMM16 = F_PC + sign_ext_left2;
 jump_return:
     sw  $23, 12($20)
     sw  $24, 16($20)
-    beq $0, $0, test_new
+    beq $0, $0, done
     nop
 jump_func:
     jr  $31
     ori $24, $0, 1
+done:
+    nop
 ~~~
 
-这段来自文末基础测试，里面的 `jal` 在 `0x3074`，所以 `$23` 应该是 `0x307C`。至于 `$24`，回来时应该已经被 `jr` 的延迟槽改成了 1。
+假设这条 `jal` 在 `0x3074`，那么 `$23` 应该是 `0x307C`。至于 `$24`，回来时应该已经被 `jr` 的延迟槽改成了 1。
 
 ### 3.3 延迟槽清除
 
@@ -295,7 +297,7 @@ assign M_fixedA3 = cancel_write ? 5'd0 : M_A3;
 
 **易错点**　试试把上面最后一条换成 `sw $14, 4($21)`。假如 `lwnz` 读到 0，W 级的目的号已经被改成 0，自然不会再给 `sw` 补一次数据。如果前面误把 `M_outputA` 里的地址 `0x0200` 当成 `$14` 转过去，就会把本来正确的 `0xBEEF` 覆盖掉。
 
-在这个例子里，`sw` 应该把旧值 `0xBEEF` 存到 `0x0204`。所以我把 `LWNZ` 从 M 级的 ALU 结果转发中排除，读到非零值时再从 W 转发。具体要改的四条线见[第 5.4 节](#54-目的寄存器选择)。
+在这个例子里，`sw` 应该把旧值 `0xBEEF` 存到 `0x0204`。所以我把 `LWNZ` 从 M 级的 ALU 结果转发中排除，读到非零值时再从 W 转发。具体要改的四条线见[第 5.5 节](#55-转发与暂停)。
 
 ### 4.2 LBSEL 字节选取与写回
 
@@ -445,160 +447,333 @@ assign D_t_rtuse = zero_new ? 4'hf : D_t_rt;
 
 ## 5. CMP.v 加指令笔记
 
-我把加指令时经常要改的地方都记在了 `CMP.v` 的 `endmodule` 后面。文件名有点误导人，里面大半都在讲 `mips.v` 的接线（）
+下面是我写在 `CMP.v` 的 `endmodule` 后面的注释。引用框里是当时给自己留的提醒，下面配上对应的代码。每道题都单独改了一份 CPU，所以不同题里的 `6'b001010` 都指各自的新指令。
 
-拿到题先区分三个量。**`A3` 决定写哪个寄存器，`WD` 决定写进去什么，`RegWrite` 决定写不写。** 比如 `lw $14, 0($21)`，读出来的字是 7，那么 `A3 = 14`，`WD = 7`，`RegWrite = 1`。把 7 换成 0，普通 `lw` 会写入 0，`lwnz` 却要保留旧值。两条指令真正不同的是写入条件。
+### 5.1 计算型
 
-### 5.1 题型与修改位置
+> 修改ALU和controller即可
 
-| 题面要求 | 在哪一级判断 | 主要修改 |
-| --- | --- | --- |
-| 换算式，读写时机不变 | E | `Controller` 译码，`ALU` 加运算 |
-| 条件不成立时取消延迟槽 | D | `CMP` 判条件，`NPC` 选地址，`FDreg` 清槽 |
-| 满足条件才写寄存器 | 条件首次确定的一级 | 修正 `A3`，检查暂停和转发 |
-| 读完内存才知道写谁 | M | E、M 判断候选编号，MW 保存最终编号 |
-| 读完内存才知道写什么 | M | 选择 `MWreg` 的写回数据输入 |
-
-如果只是把 `add` 的加法换成另一种双寄存器运算，仍然在 E 用两个源、在 M 拿到结果、写 `rd`，就可以沿用 `(1, 1, 2)`。如果题目还要求读旧的 `rd`，原来的两个读口就不够了，要另看读口、暂停和转发。
-
-### 5.2 延迟槽与链接
-
-我会在草稿上给“跳转目标、延迟槽、链接”各留一格。三件事分开填，尤其别把“不执行延迟槽”和“不写 `$31`”绑在一起。
-
-- **目标地址**由 NPC 选择。我的 `sign_ext_left2` 已经左移了两位。需要普通符号扩展时另接立即数，别把偏移量又乘了 4。
-- **取消延迟槽**由 D 级的 `signal_clear_delay` 控制。`FDreg` 清空优先于保持，所以要用 `FD_clear = signal_clear_delay && !D_stall`。暂停期间先保住 D 级的分支，数据到齐再清槽。
-- **链接**要检查 `Write31`、`PCtoReg` 和 `RegWrite`，还要把新指令加入 `E_isPCplus8`、`M_isPCplus8`。如果有条件链接，条件不成立时，写回和提前转发都要一起取消。
-
-还有一种情况是某条路径根本用不到第二个读口。以 `joddal` 为例，`zero_new` 表示当前是这条指令，且转发后的 `rs` 值为奇数。这条路径不读 `rt`，所以只把它的使用时间改成无效值。
+比如 `pcxor`，两个寄存器的值异或之后，数一数有多少个 1。和 `add` 一样，在 E 级用两个数，结果写到 `rd`。所以 `Controller.v` 里跟着 `add` 填，`(t_rs, t_rt, t)` 也是 `(1, 1, 2)`。
 
 ~~~verilog
-assign D_t_rtuse = zero_new ? 4'hf : D_t_rt;
+// pcxor / Controller.v
+wire pcxor;
+assign pcxor = (Opcode == 6'b000000 && Func == 6'b111000) ? 1'b1 : 1'b0;
+assign RegDst = (add || sub || pcxor) ? 1'b1 : 1'b0;
 ~~~
 
-别直接改整个指令的 `t_rt`，偶数路径还等着用它算地址。
-
-### 5.3 条件写入
-
-**能判断写不写时，就在那一级修正写地址。** 我的 GRF 忽略写往 `$0` 的数据，转发和暂停也排除了目的寄存器 0，所以可以用 `A3 = 0` 表示取消这次写入。
-
-假设条件到 E 级才确定。`is_new_E` 表示当前是新指令，`condition_E` 为 1 时允许写。
+> 先wire再assign
+> 计数器要在进入always块后置0
 
 ~~~verilog
-wire cancel_E;
+// pcxor / ALU.v
+wire [31:0] AxorB;
+assign AxorB = inputA ^ inputB;
+
+integer i;
+reg [31:0] count;
+always @(*) begin
+    count = 0;
+    for (i = 0; i < 32; i = i + 1) begin
+        if (AxorB[i] == 1) count = count + 1;
+    end
+end
+~~~
+
+最后在 `outputA` 的选择里加一项 `(type == PCXOR) ? count :`。比如两个数分别是 `1010` 和 `0011`，异或得到 `1001`，写回的是 2。
+
+### 5.2 清除延迟槽
+
+> D级产生跳过延迟槽信号signal_clear_delay
+> 在mips中若signal_clear_delay，FD_clear为1，清空延迟槽
+> 但在D_stall为1时，signal_clear_delay不产生作用。具体修正参考fixedsignal
+> 补全Controller
+
+~~~verilog
+// CMP.v
+assign signal_clear_delay =
+    (type == BGTZL && $signed(inputA) <= $signed(32'h00000000))
+    ? 1'b1 : 1'b0;
+
+// mips.v
+wire fixedsignal;
+assign fixedsignal = (signal_clear_delay && (~D_stall));
+assign FD_clear = (fixedsignal) ? 1'b1 : 1'b0;
+~~~
+
+`bgtzl` 还停在 D 级时，FD 里存的是谁？就是这条 `bgtzl` 自己。所以 `~D_stall` 不能漏，不然想清延迟槽，结果把自己清掉了（）
+
+> 好好读题理解！NPC里的sign_ext已经是左移两位后的……别直接当纯sign_ext复用
+
+~~~verilog
+// NPC.v
+assign sign_ext_left2 = {{14{imm16[15]}}, imm16, 2'b00};
+assign NPC_IMM16 = F_PC + sign_ext_left2;
+~~~
+
+看最后拼上的 `2'b00`。立即数填 3，这根线上的值已经是 12 了。
+
+### 5.3 未定写使能
+
+**D、E 级能决定写不写**
+
+> 在能产生是否要写的级里产生signal，传入mips（signal为1代表不需要写【不会影响其他指令的写入】）
+> 一旦signal为1，把这级的A3fixed为`$0`
+
+`A3` 是要写的寄存器编号。我的 GRF 不写 `$0`，所以把编号改成 0 就能取消这次写入。比如 `blezalc` 在 D 级就能判断，`rs` 的值大于 0 时不链接。
+
+~~~verilog
+// blezalc / CMP.v
+assign no_write = (type == BLEZALC && $signed(inputA) > 0) ? 1'b1 : 1'b0;
+
+// blezalc / mips.v
+wire no_write;
+wire [4:0] D_fixedA3;
+assign D_fixedA3 = (no_write) ? 5'b0 : D_A3;
+
+// DEreg 的输入
+.D_RD1(D_fixedRD1), .D_RD2(D_fixedRD2), .D_A3(D_fixedA3),
+~~~
+
+> 同步修改传入流水器寄存器的该A3和D_stall中的该A3
+
+如果到 E 级才知道，就用我在注释里留的这两行。`EMreg` 的输入和 `D_stall` 里用来判相关的 `E_A3` 都要跟着换，能从 E 提前转发的也要一起看。
+
+~~~verilog
 wire [4:0] E_fixedA3;
-assign cancel_E  = is_new_E && !condition_E;
-assign E_fixedA3 = cancel_E ? 5'd0 : E_A3;
+assign E_fixedA3 = signal ? 5'b00000 : E_A3;
 ~~~
 
-有了 `E_fixedA3`，还得找它的三个去处。
+> 如果是决定是否链接的，别忘了mips里的E_isPCplus8、M_isPCplus8
 
-| 去处 | 要改什么 | 漏改的现象 |
-| --- | --- | --- |
-| `EMreg` 输入 | 把修正编号传给 M，继续带到 W | 这一拍取消了，最后还是写了 |
-| `D_stall` | 判断非零、比较源和目的编号时都用修正值 | 后面多等一拍 |
-| E 级转发条件 | 本拍能转出的值也按修正编号判断 | 寄存器没写，下一条却读到了假值 |
-
-D 级就能决定时，同理把修正编号送进 DE。到了 M 才能决定时，我用下一节的做法，避免让读内存的组合逻辑一路绕回 D。
-
-### 5.4 目的寄存器选择
-
-这一类题最容易混的是两个判断。**暂停时问“有没有可能写它”，转发时问“最终是不是写它”。**
-
-比如要读完内存才能知道写 `rs` 还是 `rt`。在 E、M 级只能把两个编号都算上，走到 W 级就只认 `W_A3`。我在注释里留了一段 `D_stall` 模板，方括号里的比较条件要按题换。
-
-| 可能的目的编号 | 后一条指令读编号 `s` 时，怎样判断可能相关 |
-| --- | --- |
-| 固定写 `rt` 或者不写 | `s == rt` |
-| 在 `rs` 和 `rt` 中二选一 | `s == rs` 或 `s == rt` |
-| 写读数低四位指定的编号，或者写 `rt` | `s < 16` 或 `s == rt` |
-| 给 `idx` 加偶数后对 32 取模 | `s[0] == idx[0]` |
-
-模板里原来写的 `s >= A3` 只适用于目标编号确实不会小于 `A3` 的题。像 29 加 6 绕回 3，照抄这个条件就漏了。
-
-按表选好候选条件后，把它放回暂停判断。下面以 D 的第一个读口和 E 级的指令为例。`candidate_E_rs` 表示 `D_rs` 在这条新指令的候选范围内。
+`blezalc` 要链接时，延迟槽可能马上就要读 `$31`。原来只有 `jal` 走的两条 `PC+8` 通路，现在也要认得它。
 
 ~~~verilog
-wire hit_E_rs, wait_E_rs;
-assign hit_E_rs = is_new_E ? candidate_E_rs : (D_rs == E_A3);
-assign wait_E_rs = (D_rs != 0) && hit_E_rs
-                 && (D_t_rsuse != 4'hf) && (E_t_new != 4'hf)
-                 && (D_t_rsuse < E_t_new);
+// blezalc / mips.v
+assign E_isPCplus8 = (E_type == 6'b000111 || E_type == 6'b001010);
+assign M_isPCplus8 = (M_type == 6'b000111 || M_type == 6'b001010);
 ~~~
 
-另外三项分别是 D 的 `rt` 对 E、D 的 `rs` 对 M、D 的 `rt` 对 M。把四项或起来。换读口时要一起换寄存器编号和使用时间，换生产者时要一起换级名前缀。普通指令仍然精确比较原来的 `A3`。
+**M 级才知道写不写**
 
-**M 级还得单独检查四条转发。** 对这些读完内存才决定是否写、写到哪里的加载指令，`M_outputA` 是访存地址。让它冒充加载结果，可能会盖掉本该保留的旧值。
+> 在mips里修改的时候，一定要M_type是新指令才判断是不是要变成`$0`（D、E级的情况下他们传出的signal已经隐含确认为新指令这一步）
 
-在 `mips.v` 搜索下面四个信号，给原条件加上 `!late_load_M`。这个标志只在 M 级是上述新加载指令时置 1。
+~~~verilog
+// lwnz / mips.v
+wire [4:0] M_fixedA3;
+assign M_fixedA3 = (M_type == 6'b001010 && M_Data_DM == 32'h0)
+                 ? 5'b00000 : M_A3;
 
-| 送往 | 第一个读口 | 第二个读口 |
+// MWreg 的输入
+.M_outputA(M_outputA), .M_A3(M_fixedA3), .M_data(M_Data_DM),
+~~~
+
+同样读到 0，`lwnz` 要保留旧值，普通 `lw` 要把 0 写进去。少写一个 `M_type == 6'b001010`，这两条指令就没区别了。这里还要改[从 M 级出来的四条转发](#55-转发与暂停)。
+
+### 5.4 未定寄存器
+
+> 在能确定的时候产生一个fixedA3
+> 注意关注其他指令要落入后者M_A3，不要写反了影响其他指令！
+> MW流水线里传入M_fixedA3
+> 修改转发通路
+> 修改阻塞赋值　见最后
+> 补全ALU和Controller
+
+这里的“阻塞”指 `D_stall` 的暂停判断。拿 [LBSEL](#42-lbsel-字节选取与写回) 来看，原来默认写 `rt`。读出来的字节是负数时，才改写 `rs`。
+
+~~~verilog
+// lbsel / mips.v
+wire [4:0] M_fixedA3;
+assign M_fixedA3 = (M_type == 6'b001010 && M_data_byte[7] == 1)
+                 ? M_rs : M_A3;
+~~~
+
+这里保留 `: M_A3` 很重要。假如写成 `: M_rt`，单看这条 `lbsel` 没什么问题，路过的 `add` 就要把结果写到 `rt` 里去了（）
+
+> 注意阻塞是不是有两种情况，比如：读数最高位为零时写到【读数最低四位】指定的寄存器，否则写到【rt】。
+
+这是另一个例子。假设 `rt = 21`，读数最低四位能表示 0～15。后一条指令要读 `$8` 或 `$21`，都有可能相关。读 `$18` 就不用等。把这个条件写进 `D_stall` 时，先排除读 `$0` 的情况。
+
+~~~verilog
+// 以上面这道题为例，单看 D 的 rs 和 E 级新指令
+wire hit_E_rs;
+assign hit_E_rs = (D_rs != 5'b0) && (D_rs < 5'd16 || D_rs == E_rt);
+~~~
+
+### 5.5 转发与暂停
+
+**从 M 级出来的四条转发**
+
+> 针对M，还需：
+> 停掉所有来自M的转发　见最后
+> 对于在M级会产生M_fixedA3的，不管是未定写使能还是未定寄存器，都要按这个，如果是新指令就停掉
+
+这里说的是上面这几道访存题。`M_outputA` 里装的是地址，拿它去转发会把旧值盖掉。看判断开头的 `M_type != 6'b001010`，只拦住这条新指令，其他指令照常转发。
+
+~~~verilog
+assign D_RD1_from_M =
+    (M_type != 6'b001010 && ~M_isPCplus8 && M_A3 != 5'b0 && D_rs == M_A3 &&
+     D_t_rsuse != 4'hf && M_t_new != 4'hf && D_t_rsuse >= M_t_new) ? 1'b1 : 1'b0;
+~~~
+
+剩下三处同样加这个条件。改完可以按这个表找一遍。
+
+| 送到哪里 | 读 rs | 读 rt |
 | --- | --- | --- |
 | D 级 | `D_RD1_from_M` | `D_RD2_from_M` |
 | E 级 | `E_RD1_from_M` | `E_RD2_from_M` |
 
-普通算术结果和 `PC+8` 仍要正常转发。M 算出的 `M_fixedA3` 接到 `MWreg` 的 `.M_A3`，W 级再用最终编号和最终数据转发。
+**D_stall 里要比较谁**
 
-### 5.5 写回数据选择
+> 以下均不需要使用fixed
 
-如果要从内存读数里选一部分写回，可以把本级译码信号传进 DM，让 DM 直接算好结果。只需要在两个值里二选一时，我更喜欢把两份数据都接出来，在 MW 入口选。
+这里指的是 `CMP.v` 末尾那份 M 级才定写入编号的模板。前面的指令还在 E、M 时，先把可能写的编号都考虑进去。等它到了 W，`M_fixedA3` 已经存进了 `MWreg`，直接比 `W_A3` 就行。
+
+比如 `lbsel` 后面跟着 `add $9, $21, $0`。如果 `base = 21`、`rt = 14`，只比 `14` 会漏掉 `21`。所以我把注释模板里的 `【D_rs >= E_A3】` 换成了下面这两个判断。
 
 ~~~verilog
-wire [31:0] M_fixed_Data_DM;
-assign M_fixed_Data_DM = is_new_M ? M_new_data : M_Data_DM;
-
-// MWreg 实例中的两个输入
-// .M_A3(M_fixedA3), .M_data(M_fixed_Data_DM)
+// lbsel / mips.v，D_stall 的第一项
+(E_type == 6'b001010 && D_rs != 5'b0 && (D_rs == E_rt || D_rs == E_rs) &&
+ D_t_rsuse != 4'hf && E_t_new != 4'hf && D_t_rsuse < E_t_new) ? 1'b1 :
 ~~~
 
-只有数据变了就照旧传 `M_A3`。如果写入位置也变了，再同时接上 `M_fixedA3`。最后顺着 `W_Data_DM → W_WD` 检查一次，确认 GRF 和 W 级转发拿到同一份结果。
+> 转发的判断中一个名字会出现至少两次，记得都要改
 
-### 5.6 接线检查
+从第一个读口改到第二个读口时，`D_rs` 换成 `D_rt`，两处 `D_t_rsuse` 也都要换成 `D_t_rtuse`。至于前一条 `lbsel` 的两个候选，还是 `E_rt` 和 `E_rs`。
 
-- **端口和位宽**。先声明 `wire`，再写 `assign`。新增端口时依次核对发送模块、顶层连线、接收模块。寄存器编号是 5 位，寄存器内容是 32 位。
-- **信号所属级**。D、E 都要用同一个条件，就存进 DE 或在 E 用本级数据重算。直接把 D 的判断拉到 E，下一拍它就属于下一条指令了。
-- **比较器输入**。`CMP.inputB` 接的是转发后的 `GRF[rt]`。要和立即数比较，得把 `D_imm16` 从顶层接进来，按题意扩展。
-- **组合逻辑计数**。用 `always @(*)` 统计当前字里有几个 1，每次进入组合块先把计数变量置零，再用阻塞赋值累加。上一个字有几个 1 就不用记得这么清楚了（）
+<details>
+<summary>展开看 LBSEL 完整的 D_stall</summary>
 
-## 6. 测试与对拍
+~~~verilog
+assign D_stall =
+    (E_type == 6'b001010 && D_rs != 5'b0 && (D_rs == E_rt||D_rs==E_rs) &&
+     D_t_rsuse != 4'hf && E_t_new != 4'hf && D_t_rsuse < E_t_new) ? 1'b1 :
+    (E_type == 6'b001010 && D_rt != 5'b0 && (D_rt == E_rt||D_rt==E_rs) &&
+     D_t_rtuse != 4'hf && E_t_new != 4'hf && D_t_rtuse < E_t_new) ? 1'b1 :
 
-### 6.1 基础测试
+    // E 级的普通指令
+    (E_type != 6'b001010 && E_A3 != 5'b0 && D_rs == E_A3 &&
+     D_t_rsuse != 4'hf && E_t_new != 4'hf && D_t_rsuse < E_t_new) ? 1'b1 :
+    (E_type != 6'b001010 && E_A3 != 5'b0 && D_rt == E_A3 &&
+     D_t_rtuse != 4'hf && E_t_new != 4'hf && D_t_rtuse < E_t_new) ? 1'b1 :
 
-[下载 P5 测试包（汇编、机器码、testbench 和使用说明）](/downloads/co-p5-tests.zip)
+    // M 级的新指令，M_A3 仍保存原 rt
+    (M_type == 6'b001010 && D_rs != 5'b0 && (D_rs == M_rt||D_rs==M_rs) &&
+     D_t_rsuse != 4'hf && M_t_new != 4'hf && D_t_rsuse < M_t_new) ? 1'b1 :
+    (M_type == 6'b001010 && D_rt != 5'b0 && (D_rt == M_rt||D_rt==M_rs) &&
+     D_t_rtuse != 4'hf && M_t_new != 4'hf && D_t_rtuse < M_t_new) ? 1'b1 :
 
-`p5.asm` 是我的 49 条基础测试，`pairs.asm` 是第 2 节两组 `sw` 和转发优先级的独立测试。包里的 `code.txt` 对应前者。用 MARS 重新汇编时选 `Compact, Data at Address 0`，勾上 `Delayed branching`，从 `0x3000` 开始。最后会在 `halt` 自循环，看到 PC 往回跳先别急着改 NPC。
+    // M 级的普通指令
+    (M_type != 6'b001010 && M_A3 != 5'b0 && D_rs == M_A3 &&
+     D_t_rsuse != 4'hf && M_t_new != 4'hf && D_t_rsuse < M_t_new) ? 1'b1 :
+    (M_type != 6'b001010 && M_A3 != 5'b0 && D_rt == M_A3 &&
+     D_t_rtuse != 4'hf && M_t_new != 4'hf && D_t_rtuse < M_t_new) ? 1'b1 :
 
-按我这版 CPU 跑完基础测试，DM 里从 `0x1000` 开始的七个字是这样的。左边是字节地址，直接翻 Verilog 数组时记得除以 4。
-
-| 地址 | 结果（十六进制） | 在测什么 |
-| --- | --- | --- |
-| 0x1000 | 0000000C | 紧挨着和隔一个 nop 的算术转发 |
-| 0x1004 | 1234567F | 先存再读，最后加 7 |
-| 0x1008 | 0000000D | 两条 beq 走过的路径 |
-| 0x100C | 0000307C | jal 的延迟槽读到的返回地址 |
-| 0x1010 | 00000001 | jr 的延迟槽有没有执行 |
-| 0x1014 | 0000BEEF | 留给新指令的初值 |
-| 0x1018 | 00000001 | 默认顺序执行 |
-
-这里的 `0xD` 还挺好用的。把四条 `ori` 用的立即数分别设成 1、2、4、8，跑完看一眼二进制 `1101`，就知道 1、4、8 执行了，只有 2 被跳过了。如果得到的是 `0xC`，先去看第一条分支的延迟槽，少的正好是那个 1。
-
-如果内存结果都对，但想知道自己有没有多停，看看 `D_stall` 拉高时的 `D_PC`。我实测依次是 `0x303C、0x3050、0x3060、0x3060`，对应 `lw → add` 一拍、`add → beq` 一拍、`lw → beq` 两拍。在 `jal` 前面加过指令的话记得重新算地址，别拿着旧的 `0x307C` 和自己较劲。
-
-### 6.2 新指令测试
-
-测新指令可以替换 `test_new` 里的第一个 `nop`。先在有数据相关的指令之间插三个 `nop`，单独看功能，再一个一个删掉，分开测它接别人的转发和别人接它的转发。测分支时，把目标设成 `new_taken`，看 `0x1018` 是 1 还是 2。至于槽到底执行了没有，让它顺手改一下 `$14`，再看 `0x1014` 就好。
-
-### 6.3 写入日志
-
-最后记录一个真的遇到过的问题。对拍从 `0x00003EA8` 开始错位，往前翻，发现多了一行。
-
-~~~text
-@00003EA8: $0 <= 00010000
+    // W 级使用流水后的最终编号
+    (W_A3 != 5'b0 && D_rs == W_A3 &&
+     D_t_rsuse != 4'hf && W_t_new != 4'hf && D_t_rsuse < W_t_new) ? 1'b1 :
+    (W_A3 != 5'b0 && D_rt == W_A3 &&
+     D_t_rtuse != 4'hf && W_t_new != 4'hf && D_t_rtuse < W_t_new) ? 1'b1 : 1'b0;
 ~~~
 
-我明明没往 `$0` 里写东西啊？
+</details>
 
-确实没写。我把写寄存器的语句放进了 `A3 != 0` 的判断里，忘了把 `$display` 也放进去。寄存器很听话，打印语句也是（）
+**JODDAL 什么时候不用等 rt**
 
-[基础测试包](/downloads/co-p5-tests.zip) · [四题练习包](/downloads/co-p5-examples.zip) · [完整设计文档](/co-p5-design/)
+> 总是链接。rs 为奇数时执行槽并相对跳转。为偶数时清槽，跳到旧 rt 加 rs 的 bit3、bit2 对应地址增量。
+> 因为控制器给 joddal 的 rt 固定设置了 Tuse = 0。这样即使 rs 为奇数、目标地址只由 PC 和偏移决定，`D_stall` 也会等 rt 就绪。
+
+~~~verilog
+// joddal / CMP.v
+assign zero_new = (type == JODDAL && inputA[0] == 1) ? 1'b1 : 1'b0;
+
+// CMP.v 注释里记的 mips.v 改法
+assign D_t_rtuse = zero_new ? 4'hf : D_t_rt;
+~~~
+
+> zero_new 已经表示「当前是joddal，且转发后的 rs 为奇数」。为真时，`4'hf` 表示本条指令无需读取 rt。偶数路径仍用 D_t_rt = 0
+
+### 5.6 未定写回数据
+
+> 如果未定写的WD，在能确定时就确定，产生类似M_fixed_Data_DM的值，并且修正有关的所有M_Data_DM
+
+`A3` 管写到哪儿，`WD` 管写进去什么。还是刚才的 `lbsel`，假设 DM 读到 `0x0000807F`，需要的是第 1 号字节 `0x80`。把 `A3` 改成 `rs` 只解决了写给谁的问题，还得把整个字换成 `0xFFFFFF80`。
+
+> 可以在DM里算好最终数据（从Controller中传出is新指令，用于DM里判断）。如果只是简单的选择，可以把新指令结果和原始结果都传出来，在MWreg里的M_data接线那里用一个判断
+
+~~~verilog
+// lbsel / DM.v
+output [7:0] data_byte
+// ...
+assign data_byte = Data_DM >> (addr[1:0] * 8);
+
+// lbsel / mips.v
+wire [31:0] M_data_byte_ext;
+assign M_data_byte_ext = {{24{M_data_byte[7]}}, M_data_byte};
+
+// MWreg 的端口
+.M_A3(M_fixedA3),
+.M_data((M_type == 6'b001010) ? M_data_byte_ext : M_Data_DM),
+.W_A3(W_A3), .W_data(W_Data_DM)
+~~~
+
+> fix后的任何数据，都要关注他对其他部件端口、其他判断条件的影响，要同步连接修正值
+
+这里直接在 `.M_data` 选好了。到了 W 级，`W_Data_DM` 已经是该写的数，GRF 写入和 W 级转发都拿 `W_WD`。
+
+~~~verilog
+assign W_WD = (W_PCtoReg)  ? W_PCplus8 :
+              (W_MemtoReg) ? W_Data_DM :
+                             W_outputA;
+~~~
+
+### 5.7 接线易错点
+
+**加端口**
+
+> 添加端口一定要注意输出端、接收端、mips里是否要wire声明
+> CMP里的inputB只是grf[rt]，想要imm16需要自己加端口传进去
+
+比如 `cjoc` 要用立即数的低三位决定从哪一位开始取数。`inputB` 还接着转发后的 `D_fixedRD2`，另外给 `imm16` 开个口。
+
+~~~verilog
+// cjoc / CMP.v 的端口
+input [15:0] imm16,
+
+// CMP.v 内部
+wire [7:0] window;
+assign window = inputA[imm16[2:0] +: 8];
+
+// cjoc / mips.v
+wire [15:0] D_imm16;
+assign D_imm16 = D_Instr[15:0];
+CMP CMP (.inputA(D_fixedRD1), .inputB(D_fixedRD2),
+         .type(D_type), .zero(D_zero),
+         .signal_clear_delay(signal_clear_delay), .imm16(D_imm16));
+~~~
+
+**看级数**
+
+> 在草稿上写一下自己的命名，看好前面有没有级标识！
+> 使用的信号要同级，不要产生在W级使用M级信号的问题
+> D级和E级都要用的数据一定要流水过去或者重新算，不要在mips里链接同一个值（级数不对）
+
+比如 `revclz` 在 D 级要看立即数最低位，决定哪个读口用不上。到了 E 级，ALU 也要看这一位。我的指令本身就跟着流水了，所以直接各取一次。
+
+~~~verilog
+// revclz / mips.v
+assign D_imm16 = D_Instr[15:0];
+assign E_imm16 = E_Instr[15:0];
+
+assign D_t_rsuse = (D_type == 6'b001010 && D_imm16[0] == 1) ? 4'hf : D_t_rs;
+assign D_t_rtuse = (D_type == 6'b001010 && D_imm16[0] == 0) ? 4'hf : D_t_rt;
+
+ALU ALU (.inputA(E_inputA), .inputB(E_inputB), .type(E_type),
+         .outputA(E_outputA), .imm16(E_imm16));
+~~~
+
+假设前一条的最低位是 0，后一条是 1。前一条刚到 E，本来要做按位翻转。要是给 ALU 接了 `D_imm16`，它一看，哦，1，去数前导零了（）
+
+---
 
 这次整理时参考了 Kamonto 的[《一本书教你通关计组实验（下）》第五章](https://kamonto.github.io/Kamonto_blog/2025/10/14/%E4%B8%80%E6%9C%AC%E4%B9%A6%E6%95%99%E4%BD%A0%E9%80%9A%E5%85%B3%E8%AE%A1%E7%BB%84%E5%AE%9E%E9%AA%8C%EF%BC%88%E4%B8%8B%EF%BC%89/)。想从单周期开始一步步搭到流水线，也可以去看看那篇。
